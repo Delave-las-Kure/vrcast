@@ -4188,27 +4188,6 @@ dependencies = [
 
 [[package]]
 name = "rfd"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a15ad77d9e70a92437d8f74c35d99b4e4691128df018833e99f90bcd36152672"
-dependencies = [
- "block2",
- "dispatch2",
- "js-sys",
- "log",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-foundation",
- "raw-window-handle",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "windows-sys 0.60.2",
-]
-
-[[package]]
-name = "rfd"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4b9d4857b10297ffb0f64cae711e983a7aeaee561848d56d429d3858bd8ed93"
@@ -5482,7 +5461,7 @@ checksum = "96f4dcf1a6c6009f4a58928e8a523b95465e982d12c58db054a1ea7c6c8e1a0f"
 dependencies = [
  "log",
  "raw-window-handle",
- "rfd 0.18.0",
+ "rfd",
  "serde",
  "serde_json",
  "tauri",
@@ -6219,7 +6198,7 @@ dependencies = [
  "minisign-verify 0.2.5",
  "rand 0.10.2",
  "reqwest 0.12.28",
- "rfd 0.16.0",
+ "rfd",
  "rusqlite",
  "russh",
  "russh-sftp",

@@ -286,7 +286,7 @@ $Id$
 **Rive тоже не появился** (T323): маскот нарисован в коде, и ни пакета, ни бинарного
 файла со стороны для него не потребовалось.
 
-## Ядро (Rust) — 667
+## Ядро (Rust) — 666
 
 | Пакет | Версия | Лицензия | Источник |
 |---|---|---|---|
@@ -685,7 +685,6 @@ $Id$
 | `reqwest` | 0.12.28 | MIT OR Apache-2.0 | [источник](https://github.com/seanmonstar/reqwest) |
 | `reqwest` | 0.13.4 | MIT OR Apache-2.0 | [источник](https://github.com/seanmonstar/reqwest) |
 | `rfc6979` | 0.6.0 | Apache-2.0 OR MIT | [источник](https://github.com/RustCrypto/signatures) |
-| `rfd` | 0.16.0 | MIT | [источник](https://github.com/PolyMeilex/rfd) |
 | `rfd` | 0.18.0 | MIT | [источник](https://github.com/PolyMeilex/rfd) |
 | `ring` | 0.17.14 | Apache-2.0 AND ISC | [источник](https://github.com/briansmith/ring) |
 | `rsa` | 0.10.0 | MIT OR Apache-2.0 | [источник](https://github.com/RustCrypto/RSA) |
@@ -15416,7 +15415,7 @@ THE SOFTWARE.
 
 </details>
 
-<details><summary>rfd 0.16.0, rfd 0.18.0</summary>
+<details><summary>rfd 0.18.0</summary>
 
 ```
 MIT License

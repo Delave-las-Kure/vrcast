@@ -5,7 +5,7 @@ description = "Управление стриминг-сервером VRCast: б
 authors = ["VRCast Studio"]
 license = "GPL-3.0-or-later"
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.92"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -117,7 +117,7 @@ tauri-plugin-dialog = "2"
 # Окно «приложение не может запуститься» (T655): нативное, без окна Tauri, без интерфейса и без
 # базы — тем же rfd, которым пользуется tauri-plugin-dialog, так что новых крейтов в дереве нет.
 # Версия и возможность — те же, что у плагина: common-controls-v6 даёт кнопки со своими надписями.
-rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 tauri-plugin-notification = "2"
 tauri-plugin-updater = "2.14.1"
 
