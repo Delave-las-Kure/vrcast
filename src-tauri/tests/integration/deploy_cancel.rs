@@ -34,7 +34,7 @@ use vrcast_studio_lib::store::db::Db;
 use vrcast_studio_lib::tasks::engine::TaskContext;
 
 use super::deploy_cancel_measure::{
-    configuring, connect, has_line, inside, launch_marked, packages_script, prewarm, repeat_once,
+    connect, has_line, inside, launch_marked, packages_script, prewarm, put_inside, repeat_once,
     steps_for_a_container, unpacking, wait_until, DOMAIN, DPKG_STATE, PS, SERVING, STOP,
 };
 use super::deploy_clean::{by_password, key_works, no_second_try, password_refused, VIDEO_DIR};
@@ -263,6 +263,55 @@ async fn a_cancel_waits_for_dpkg_leaves_nothing_of_the_run_and_spares_the_undo_t
     println!("{}", inside(&name, DPKG_STATE));
 }
 
+/// Wait inside the container until `phase_grep` matches a running dpkg process AND dpkg has
+/// already recorded partial state (`require_check`), then send `STOP` immediately from the
+/// same shell without an extra `docker exec` round-trip.
+///
+/// Watching only for `dpkg --unpack` from outside used to send TERM during dpkg's startup
+/// before any package entered `/var/lib/dpkg/updates`, letting dpkg exit cleanly with an
+/// empty `dpkg --audit`. Running the check and stop together at 20 ms granularity eliminates
+/// both the too-early unpack race and the too-late configure race on fast runners.
+fn stop_once_dpkg_is_mid_phase(
+    name: &str,
+    phase_grep: &str,
+    require_check: &str,
+    timeout_secs: u64,
+    what: &str,
+) {
+    let log_path = super::deploy_cancel_measure::LOG;
+    let script = format!(
+        r#"end=$((SECONDS + {timeout_secs}))
+seen=0
+while [ "$SECONDS" -lt "$end" ]; do
+  snap=$(ps -eo args --no-headers)
+  if printf '%s\n' "$snap" | grep -qE '{phase_grep}' && {require_check}; then
+    seen=1
+    break
+  fi
+  if grep -qx done {log_path} 2>/dev/null; then
+    echo "WATCH_MISSED {what} (install finished before phase was caught)"
+    tail -n 30 {log_path} 2>/dev/null
+    exit 1
+  fi
+  sleep 0.02
+done
+if [ "$seen" -eq 0 ]; then
+  echo "WATCH_TIMEOUT {what}"
+  tail -n 30 {log_path} 2>/dev/null
+  exit 1
+fi
+{STOP}
+"#
+    );
+    put_inside(name, "/root/t609-watch.sh", &script);
+    let out = inside(name, "bash /root/t609-watch.sh");
+    println!("{out}");
+    assert!(
+        !out.contains("WATCH_TIMEOUT") && !out.contains("WATCH_MISSED"),
+        "the {what} phase with partial dpkg state was never caught:\n{out}"
+    );
+}
+
 /// (c) dpkg left interrupted — killed mid-unpack on a bare machine, then mid-configure of
 /// fail2ban on the serving one — is finished by the repeat itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -273,9 +322,13 @@ async fn a_repeat_finishes_what_an_interrupted_dpkg_left_undone() {
     prewarm(&name, "fail2ban unattended-upgrades");
 
     launch_marked(&name, &packages_script());
-    wait_until(&name, unpacking, Duration::from_secs(900), None)
-        .expect("the unpack phase was never seen");
-    println!("{}", inside(&name, STOP));
+    stop_once_dpkg_is_mid_phase(
+        &name,
+        "dpkg.*--unpack",
+        "[ -n \"$(ls -A /var/lib/dpkg/updates 2>/dev/null)\" ] && [ -n \"$(dpkg --audit 2>/dev/null)\" ]",
+        900,
+        "unpack",
+    );
     let audit = inside(&name, "dpkg --audit 2>&1");
     assert!(
         !audit.trim().is_empty(),
@@ -309,9 +362,13 @@ async fn a_repeat_finishes_what_an_interrupted_dpkg_left_undone() {
         &name,
         "set -e\nDEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=10 install -y -qq fail2ban\necho done",
     );
-    wait_until(&name, configuring, Duration::from_secs(600), None)
-        .expect("the configure phase was never seen");
-    println!("{}", inside(&name, STOP));
+    stop_once_dpkg_is_mid_phase(
+        &name,
+        "dpkg.*--configure|/var/lib/dpkg/info/.*configure",
+        "[ -n \"$(dpkg --audit 2>/dev/null)\" ]",
+        600,
+        "configure",
+    );
     let audit = inside(&name, "dpkg --audit 2>&1");
     assert!(
         !audit.trim().is_empty(),

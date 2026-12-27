@@ -129,6 +129,15 @@ def main():
     run_checked(selected, trace=trace)
 
 
+def extract_panic_summary(log):
+    lines = log.splitlines()
+    for i, line in enumerate(lines):
+        if "panicked at" in line:
+            excerpt = [l.strip() for l in lines[i:i + 4] if l.strip()]
+            return " | ".join(excerpt)[:400]
+    return ""
+
+
 def run_checked(selected, trace):
     # The original trace audit intentionally shares a process. Ordinary tests do not:
     # one hung test must be named, not swallow every later test and the private log.
@@ -144,10 +153,16 @@ def run_checked(selected, trace):
                 raise ValueError("The shard's 2400s execution budget was exhausted")
             run_group([name], trace=False, timeout=min(1000, remaining))
         except (ValueError, subprocess.TimeoutExpired) as error:
-            failures.append(name)
+            failures.append((name, str(error)))
             print(f"FAILED {name}: {error}", flush=True)
+            if os.environ.get("GITHUB_ACTIONS") == "true" and "SECRET WAS FOUND" not in str(error):
+                title = (name.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                         .replace(":", "%3A").replace(",", "%2C"))
+                msg = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                print(f"::error title={title}::{msg}", flush=True)
     if failures:
-        raise ValueError(f"Integration failures ({len(failures)}): {failures}")
+        summary = "; ".join(f"{name}: {err}" for name, err in failures)
+        raise ValueError(f"Integration failures ({len(failures)}): {summary}")
     print(f"Every selected test accounted for: {len(selected)} passed", flush=True)
 
 
@@ -228,7 +243,9 @@ def run_group(selected, trace, timeout):
         for i, line in enumerate(lines):
             if "panicked at" in line:
                 print("\n".join(lines[max(0, i - 1):i + 12]), flush=True)
-        raise ValueError(f"Integration process exited {result.returncode}")
+        summary = extract_panic_summary(log)
+        detail = f" ({summary})" if summary else ""
+        raise ValueError(f"Integration process exited {result.returncode}{detail}")
     check_result(log, len(selected))
     if trace and len(log.splitlines()) < 50:
         raise ValueError("Suspiciously short trace log; secret check was not exercised")

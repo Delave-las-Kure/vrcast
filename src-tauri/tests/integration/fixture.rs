@@ -608,7 +608,7 @@ impl TestServer {
     /// The service does not come up instantly, and connecting right after the container
     /// starts would fail for reasons other than our code. What is waited for is readiness
     /// itself rather than "let us just wait a bit".
-    fn wait_until_ready(&self) -> Result<(), String> {
+    pub(super) fn wait_until_ready(&self) -> Result<(), String> {
         // Both ways in, and both are waited for. Waiting only for the way in over SSH would
         // let a test start while the serving is still coming up, and it would fail once in
         // a while for a reason having nothing to do with it — the worst kind of check,

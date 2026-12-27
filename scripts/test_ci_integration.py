@@ -205,6 +205,36 @@ class IntegrationRunnerTests(unittest.TestCase):
         with patch.object(ci.subprocess, 'run', side_effect=run):
             self.assertEqual(ci.cleanup_resources(label), [])
 
+    def test_extract_panic_summary_captures_location_and_reason(self):
+        log = (
+            "running 1 test\n"
+            "thread 'deploy_cancel::x' panicked at tests/integration/deploy_cancel.rs:280:5:\n"
+            "the kill did not leave dpkg interrupted\n"
+            "note: run with RUST_BACKTRACE=1\n"
+            "FAILED\n"
+        )
+        summary = ci.extract_panic_summary(log)
+        self.assertIn("panicked at tests/integration/deploy_cancel.rs:280:5:", summary)
+        self.assertIn("the kill did not leave dpkg interrupted", summary)
+        self.assertEqual(ci.extract_panic_summary("ordinary output without panic"), "")
+
+    def test_github_error_annotation_escapes_title_and_never_emits_on_secret(self):
+        printed = []
+        with patch.dict(ci.os.environ, {'GITHUB_ACTIONS': 'true'}), patch.object(
+            ci, 'run_group', side_effect=[
+                ValueError('Integration process exited 101 (panicked at a.rs:1:1:\nboom)'),
+                ValueError('A SECRET WAS FOUND IN THE TRACE LOG; log withheld'),
+            ]
+        ), patch('builtins.print', side_effect=lambda *args, **_: printed.append(' '.join(str(a) for a in args))):
+            with self.assertRaises(ValueError):
+                ci.run_checked(['mod::first', 'mod::second'], trace=False)
+        annotations = [line for line in printed if line.startswith('::error ')]
+        self.assertEqual(len(annotations), 1)
+        self.assertEqual(
+            annotations[0],
+            '::error title=mod%3A%3Afirst::Integration process exited 101 (panicked at a.rs:1:1:%0Aboom)',
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
