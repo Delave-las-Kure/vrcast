@@ -160,23 +160,16 @@ async function fetchWindowsDriver() {
   const zip = join(DRIVER_DIR, "edgedriver.zip");
   const zipSize = await downloadZip(url, zip);
 
-  // Expand-Archive rather than a zip library: unpacking one archive is not worth a
-  // dependency, and every dependency here has to pass the licence check and be listed.
-  // ErrorAction Stop is required: PowerShell 5.1 exits 0 on non-terminating cmdlet errors.
-  const unpack = spawnSync(
-    "powershell",
-    [
-      "-NoProfile",
-      "-Command",
-      `$ErrorActionPreference = 'Stop'; Expand-Archive -Force -LiteralPath '${zip}' -DestinationPath '${DRIVER_DIR}' -ErrorAction Stop`,
-    ],
-    { encoding: "utf8" },
-  );
+  // Windows ships bsdtar in System32, which extracts .zip directly without the PowerShell 5.1
+  // Expand-Archive bug on newer runner images (ExtractToDirectory overload count mismatch) and
+  // without colliding with Git Bash's GNU tar.
+  const systemTar = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe");
+  const unpack = spawnSync(systemTar, ["-xf", zip, "-C", DRIVER_DIR], { encoding: "utf8" });
   rmSync(zip, { force: true });
   if (unpack.status !== 0) {
     throw new Error(
       `failed to unpack Edge WebDriver ${version} (${zipSize} bytes from ${url}, code ${unpack.status}): ` +
-        `${(unpack.stderr || unpack.stdout || "").trim()}`,
+        `${(unpack.stderr || unpack.stdout || String(unpack.error ?? "")).trim()}`,
     );
   }
 
