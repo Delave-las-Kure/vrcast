@@ -40,48 +40,21 @@ yanked = "deny"
 # и настоящую уязвимость никто бы не заметил. Каждая запись — решение, а не отписка,
 # и каждую нужно пересматривать при обновлении зависимостей.
 ignore = [
-    # --- Единственная настоящая уязвимость в дереве ---
-    #
-    # RUSTSEC-2023-0071 — атака Marvin: восстановление ключа RSA по времени
-    # выполнения. Приходит с `rsa`, который тянет russh ради поддержки ключей RSA.
-    #
-    # Почему остаёмся. Исправленной версии нет вовсе — не «мы не обновились»,
-    # а «обновляться не на что». Отказаться от возможности значит выбросить
-    # поддержку ключей RSA, а они до сих пор у многих: ими долгие годы по умолчанию
-    # заводил ключи сам ssh-keygen. Сказать такому пользователю «ваш ключ не
-    # подходит» — цена выше.
-    #
-    # Чем это ограничено у нас. Атака требует оракула: множества замеров времени
-    # операций с одним и тем же ключом. Приложение подписывает ключом запрос при
-    # входе на сервер, который пользователь выбрал сам и чей отпечаток подтвердил
-    # вручную; расшифровыванием присланного оно не занимается вовсе.
-    #
-    # Пересмотреть, как только у `rsa` появится исправленный выпуск.
-    "RUSTSEC-2023-0071",
-
-    # --- Пакеты, объявленные неподдерживаемыми ---
-    #
-    # Все до единого приходят из самого Tauri и его дерева, обновиться на что-либо
-    # нельзя. «Не поддерживается» — не уязвимость: это предупреждение о будущем,
-    # а не сообщение о дыре. Уйдут вместе с обновлением Tauri.
-    #
-    # gtk-rs, привязки к GTK3 (только Linux; на Windows этого кода нет вовсе):
-    "RUSTSEC-2024-0411",
-    "RUSTSEC-2024-0412",
-    "RUSTSEC-2024-0413",
-    "RUSTSEC-2024-0414",
-    "RUSTSEC-2024-0415",
-    "RUSTSEC-2024-0416",
-    "RUSTSEC-2024-0417",
-    "RUSTSEC-2024-0418",
-    "RUSTSEC-2024-0419",
-    "RUSTSEC-2024-0420",
-    # proc-macro-error — через дерево сборки Tauri:
-    "RUSTSEC-2024-0370",
-    # unic-* — разбор Юникода внутри urlpattern, тоже из Tauri:
-    "RUSTSEC-2025-0075",
-    "RUSTSEC-2025-0080",
-    "RUSTSEC-2025-0081",
-    "RUSTSEC-2025-0098",
-    "RUSTSEC-2025-0100",
+    # zbus 5 is required by Tauri's Linux plugins and the Secret Service keyring.
+    # These standalone crates moved into zbus 6; this is unmaintained, not a security
+    # vulnerability, and a major API migration must happen in those upstream users.
+    # https://rustsec.org/advisories/RUSTSEC-2026-0370
+    "RUSTSEC-2026-0370", # zvariant
+    # https://rustsec.org/advisories/RUSTSEC-2026-0371
+    "RUSTSEC-2026-0371", # zbus_names
+    # https://rustsec.org/advisories/RUSTSEC-2026-0372
+    "RUSTSEC-2026-0372", # zvariant_derive
+    # zbus < 6.9.0 drops its D-Bus connection when a peer sends an unknown header field or flag
+    # (DoS only). All four Linux upstream crates (tauri-plugin-notification, tauri-plugin-opener,
+    # tauri-plugin-single-instance, and keyring via zbus-secret-service-keyring-store 1.x) still
+    # require zbus ^5, and no 5.x patch exists. VRCast Studio is a desktop GUI running on the
+    # user's own session D-Bus (not a system-bus service), so any peer on that bus already runs
+    # as the same user UID. Remove together with RUSTSEC-2026-0370..0372 once upstream moves to zbus 6.
+    # https://rustsec.org/advisories/RUSTSEC-2026-0724
+    "RUSTSEC-2026-0724", # zbus
 ]

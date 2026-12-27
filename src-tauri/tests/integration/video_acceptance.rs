@@ -39,6 +39,12 @@ const VIDEO_DIR: &str = "/var/lib/vrcast/videos";
 /// three chunks land on the three kinds of material; short enough that the whole way fits.
 const FILM_S: u32 = 80;
 
+/// Keep all 30 fps, the three kinds of material, full ten-second reference chunks and
+/// the real production encode/VMAF recipe. These lifecycle checks need real pixels, not
+/// a 1080p CPU benchmark: hosted runners have no usable NVENC and score every grid cell
+/// at source resolution. Encoding/cancel at 1080p remains covered separately below.
+const MEASUREMENT_SIZE: &str = "960x540";
+
 /// The second audio track — the one chosen — and what it sounds like.
 const CHOSEN_TRACK: usize = 1;
 const CHOSEN_HZ: f64 = 1000.0;
@@ -411,8 +417,11 @@ fn audio_of(url: &str) -> (f64, String) {
     );
     let samples: Vec<i16> = out
         .stdout
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
         .collect();
     let crossings = samples
         .windows(2)
@@ -459,7 +468,10 @@ fn ls_server(server: &TestServer) -> String {
 /// FFmpeg and FFprobe processes whose parent is this test process (Windows) — what a cancel
 /// must leave none of.
 fn our_encoders() -> Vec<String> {
-    let me = std::process::id();
+    encoders_below(std::process::id())
+}
+
+fn encoders_below(me: u32) -> Vec<String> {
     if cfg!(windows) {
         let out = std::process::Command::new("powershell")
             .args([
@@ -479,14 +491,67 @@ fn our_encoders() -> Vec<String> {
             .filter(|l| !l.is_empty())
             .collect()
     } else {
-        let out = std::process::Command::new("pgrep")
-            .args(["-P", &me.to_string(), "-l", "ffmpeg|ffprobe"])
-            .output()
-            .expect("pgrep did not run");
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect()
+        // Linux owns the whole tree through a supervisor, not a direct FFmpeg child.
+        // Inspect descendants, but never count another application's encoder by name.
+        let mut found = Vec::new();
+        for pid in super::proc_check::children_of(me) {
+            if let Ok(name) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+                if (name.starts_with("ffmpeg") || name.starts_with("ffprobe"))
+                    && super::proc_check::alive(pid)
+                {
+                    found.push(format!("{pid} {}", name.trim()));
+                }
+            }
+            found.extend(encoders_below(pid));
+        }
+        found
+    }
+}
+
+#[tokio::test]
+async fn the_encoder_inventory_sees_a_supervised_run_and_its_death() {
+    use vrcast_studio_lib::tasks::process::ManagedProcess;
+    let binary = tool("ffmpeg");
+    let args: Vec<String> = [
+        "-nostdin",
+        "-re",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=16x16:rate=1",
+        "-f",
+        "null",
+        "-",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let process = ManagedProcess::spawn(binary.to_str().unwrap(), &args).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let before = loop {
+        let found = our_encoders();
+        if !found.is_empty() {
+            break found;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the inventory cannot see its live encoder"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    drop(process);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if before.iter().all(|row| {
+            !super::proc_check::alive(row.split_whitespace().next().unwrap().parse().unwrap())
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "encoders outlived their owner: {before:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -524,7 +589,7 @@ async fn a_real_film_goes_the_whole_way_with_a_real_measurement_on_the_second_au
     let server_id = add_profile(&state, &server).await;
     let film = scratch.0.join("Real Film.mkv");
     let made = Instant::now();
-    make_film(&film, "1920x1080", FILM_S);
+    make_film(&film, MEASUREMENT_SIZE, FILM_S);
     let film_bytes = std::fs::metadata(&film).unwrap().len();
     eprintln!(
         "ACCEPTANCE film: {} bytes ({:.1} Mbit/s), made in {:.1}s",
@@ -560,6 +625,10 @@ async fn a_real_film_goes_the_whole_way_with_a_real_measurement_on_the_second_au
     let chosen = video::video_set_audio(&state, &id, CHOSEN_TRACK).expect("the track was refused");
     assert_eq!(chosen.audio_track, CHOSEN_TRACK);
     let plan_at_start = chosen.plan.clone().unwrap();
+
+    // A loopback upload can finish before the first progress interval. Make that interval
+    // observable with the real user sending cap rather than dropping the speed/ETA checks.
+    let _send_cap = super::send_cap::SendCap::hold(1024 * 1024);
 
     let started_at = Instant::now();
     let started = video::video_start(&state, std::slice::from_ref(&id));
@@ -803,7 +872,7 @@ async fn killed_while_measuring_it_carries_on_measuring_without_measuring_again_
         add_profile(&state, &server).await;
     }
     let film = scratch.0.join("Killed While Measuring.mkv");
-    make_film(&film, "1920x1080", FILM_S);
+    make_film(&film, MEASUREMENT_SIZE, FILM_S);
     let mark = scratch.0.join("started");
 
     let child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -834,25 +903,7 @@ async fn killed_while_measuring_it_carries_on_measuring_without_measuring_again_
     };
     // The killed run's own encoders, as they are the moment before it dies: killing the test
     // process does not take them, and the next start's sweep (T504) is what has to.
-    let orphans: Vec<String> = {
-        let out = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!(
-                    "Get-CimInstance Win32_Process -Filter \"ParentProcessId={child_pid}\" | \
-                     Where-Object {{ $_.Name -match 'ffmpeg|ffprobe' }} | \
-                     ForEach-Object {{ \"$($_.ProcessId) $($_.Name)\" }}"
-                ),
-            ])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(|l| l.trim().to_owned())
-            .filter(|l| !l.is_empty())
-            .collect()
-    };
+    let orphans = encoders_below(child_pid);
     let killed_at = Instant::now();
     drop(running);
     let id = std::fs::read_to_string(&mark).unwrap();
@@ -950,11 +1001,11 @@ async fn two_videos_started_together_keep_to_the_limit_and_both_get_done() {
         .unwrap()
         .concurrent_heavy_tasks as usize;
 
-    // Two films: 720p, a minute each — two real measurements must fit in one test.
+    // Two films, a minute each — two real measurements must fit in one test.
     let a = scratch.0.join("First Of Two.mkv");
     let b = scratch.0.join("Second Of Two.mkv");
-    make_film(&a, "1280x720", 60);
-    make_film(&b, "1280x720", 60);
+    make_film(&a, MEASUREMENT_SIZE, 60);
+    make_film(&b, MEASUREMENT_SIZE, 60);
     let added = video::video_add(
         &state,
         &server_id,
@@ -1067,11 +1118,12 @@ async fn cancelled_while_encoding_leaves_no_program_no_part_and_no_half_set() {
     );
     let server_id = add_profile(&state, &server).await;
     let film = scratch.0.join("Cancelled.mkv");
-    // Three times the usual length: the press has to land while the second rung is being
-    // encoded, and between catching that moment and pressing, the test reads the server
-    // (a second) and the process list (PowerShell, a second or two). At the usual length a
-    // 720p rung is done in about that time, and the press fell between two rungs.
-    make_film(&film, "1920x1080", FILM_S * 3);
+    // On Windows (fast GPU encode + slow PowerShell process scan), triple the usual length so
+    // the second rung is still running when stop is pressed. On Linux CPU-only runners the
+    // `/proc` scan is instantaneous and CPU x264 at 1080p takes much longer, so `FILM_S`
+    // already gives plenty of margin without risking the 300 s wait budget.
+    let cancel_film_s = if cfg!(windows) { FILM_S * 3 } else { FILM_S };
+    make_film(&film, "1920x1080", cancel_film_s);
     let added = video::video_add(
         &state,
         &server_id,

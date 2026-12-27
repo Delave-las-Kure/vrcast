@@ -108,6 +108,12 @@ fn docker(args: &[&str]) -> std::io::Result<std::process::Output> {
     Command::new("docker").args(args).output()
 }
 
+/// A CI child process's ownership token lets its parent clean up after SIGKILL without
+/// touching another test run, an application container, or somebody else's Docker work.
+pub fn resource_label() -> String {
+    std::env::var("VRCAST_TEST_RESOURCE_LABEL").unwrap_or_else(|_| "vrcast.test-fixture=1".into())
+}
+
 /// Whether there is a working Docker.
 ///
 /// Without one the integration tests do not run — but do not pretend to have passed either:
@@ -409,6 +415,68 @@ pub fn own_container() -> Option<String> {
 /// process, and two servers brought up in a row would collide over the name.
 static NETWORK_SEQ: AtomicU32 = AtomicU32::new(0);
 
+/// Pick a free loopback port ourselves, then explicitly publish that number in Docker.
+/// Docker reallocates an anonymous `-p 127.0.0.1::22` on network reconnection (docker/cli
+/// #2909). Keeping the old endpoint in a server profile would then test a server that
+/// moved, not one whose network recovered. Hold the reservation until just before start.
+pub fn reserve_published_port(
+    container_port: u16,
+) -> Result<(std::net::TcpListener, String), String> {
+    let held = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .map_err(|e| format!("could not reserve a loopback port: {e}"))?;
+    let port = held.local_addr().map_err(|e| e.to_string())?.port();
+    Ok((held, format!("127.0.0.1:{port}:{container_port}")))
+}
+
+#[test]
+fn a_published_port_is_an_explicit_loopback_reservation() {
+    let (held, binding) = reserve_published_port(22).unwrap();
+    let address = held.local_addr().unwrap();
+    assert_eq!(binding, format!("127.0.0.1:{}:22", address.port()));
+    assert_ne!(address.port(), 0);
+    assert!(std::net::TcpListener::bind(address).is_err());
+    drop(held);
+    assert!(std::net::TcpListener::bind(address).is_ok());
+}
+
+#[test]
+fn a_real_network_cut_restores_the_same_published_endpoints() {
+    let server = TestServer::start().expect("the fixture did not start");
+    let before = (server.port, server.http_port);
+    let cut = docker(&[
+        "network",
+        "disconnect",
+        "-f",
+        server.network(),
+        server.container_id(),
+    ])
+    .unwrap();
+    assert!(cut.status.success());
+    let restored = docker(&[
+        "network",
+        "connect",
+        "--alias",
+        SERVER_ALIAS,
+        server.network(),
+        server.container_id(),
+    ])
+    .unwrap();
+    assert!(restored.status.success());
+    if server.joined.is_none() {
+        let after = (
+            server.discover_port("22/tcp").unwrap(),
+            server.discover_port("80/tcp").unwrap(),
+        );
+        assert_eq!(
+            after, before,
+            "network recovery moved the server to another endpoint"
+        );
+    }
+    server
+        .wait_until_ready()
+        .expect("the same endpoints must really answer again");
+}
+
 impl TestServer {
     /// Bring the container up and wait until it starts accepting connections.
     pub fn start() -> Result<Self, String> {
@@ -433,7 +501,8 @@ impl TestServer {
             std::process::id(),
             NETWORK_SEQ.fetch_add(1, Ordering::Relaxed)
         );
-        let out = docker(&["network", "create", &network])
+        let label = resource_label();
+        let out = docker(&["network", "create", "--label", &label, &network])
             .map_err(|e| format!("could not create the network: {e}"))?;
         if !out.status.success() {
             return Err(format!(
@@ -457,21 +526,30 @@ impl TestServer {
             }
         }
 
-        // The system picks the ports: the tests may run alongside anything at all, and
-        // taking ports known in advance will not do.
+        // The OS picks free ports, but Docker receives explicit bindings so that a real
+        // disconnect/reconnect restores exactly the endpoint the application knows.
+        let published = if joined.is_none() {
+            vec![reserve_published_port(22)?, reserve_published_port(80)?]
+        } else {
+            Vec::new()
+        };
+        let (held, bindings): (Vec<_>, Vec<_>) = published.into_iter().unzip();
         let mut args: Vec<&str> = vec![
             "run",
             "-d",
             "--rm",
+            "--label",
+            &label,
             "--network",
             &network,
             "--network-alias",
             SERVER_ALIAS,
         ];
-        if joined.is_none() {
-            args.extend_from_slice(&["-p", "127.0.0.1::22", "-p", "127.0.0.1::80"]);
+        for binding in &bindings {
+            args.extend_from_slice(&["-p", binding]);
         }
         args.push(IMAGE);
+        drop(held);
         let out = docker(&args).map_err(|e| format!("could not start the container: {e}"))?;
         if !out.status.success() {
             // The network is removed here and not left to `Drop`: there is no value to drop
@@ -530,7 +608,7 @@ impl TestServer {
     /// The service does not come up instantly, and connecting right after the container
     /// starts would fail for reasons other than our code. What is waited for is readiness
     /// itself rather than "let us just wait a bit".
-    fn wait_until_ready(&self) -> Result<(), String> {
+    pub(super) fn wait_until_ready(&self) -> Result<(), String> {
         // Both ways in, and both are waited for. Waiting only for the way in over SSH would
         // let a test start while the serving is still coming up, and it would fail once in
         // a while for a reason having nothing to do with it — the worst kind of check,
@@ -721,9 +799,10 @@ impl TestServer {
 
 impl Drop for TestServer {
     fn drop(&mut self) {
-        // The container is run with self-removal, but it is stopped explicitly: otherwise
-        // after a failed test it would hang about until the end of the session.
-        let _ = docker(&["kill", &self.id]);
+        // `kill` only acknowledges exit; asynchronous --rm may still be deleting a large
+        // slow-film layer when the test process ends. Own the removal request and wait
+        // for it instead of leaving a "removal in progress" object for the CI parent.
+        let _ = docker(&["rm", "-f", &self.id]);
         // Ourselves off the network first, or removing it is refused for as long as we hold
         // it: Docker will not remove a network with anything still attached.
         if let Some(id) = &self.joined {

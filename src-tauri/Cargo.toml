@@ -5,7 +5,7 @@ description = "Управление стриминг-сервером VRCast: б
 authors = ["VRCast Studio"]
 license = "GPL-3.0-or-later"
 edition = "2021"
-rust-version = "1.83"
+rust-version = "1.92"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -25,8 +25,8 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 
 # Сериализация и договор со слоем интерфейса
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 thiserror = "2.0.20"
 
 # Асинхронное исполнение длительных задач (FR-080)
@@ -42,8 +42,23 @@ futures = "0.3.34"
 # только сам компилятор. Приложение под GPL, его будут собирать другие люди — лишний
 # обязательный инструмент в списке требований дороже, чем смена бэкенда.
 # rsa оставлен: у пользователей встречаются ключи RSA, не только ed25519.
-russh = { version = "0.63.1", default-features = false, features = ["ring", "flate2", "rsa"] }
-russh-sftp = "2.4.0"
+russh = { version = "0.67.1", default-features = false, features = [
+    "ring",
+    "flate2",
+    "cipher-aes-cbc",
+    "cipher-aes-ctr",
+    "cipher-aes-gcm",
+    "kex-dh",
+    "kex-ecdh",
+    "kex-mlkem",
+    "kex-mlkem-nistp",
+    "key-ecdsa",
+    "key-mldsa",
+    "key-rsa",
+    "key-encryption",
+    "hash-sha1",
+] }
+russh-sftp = "4.0.0"
 
 # Проверка отдачи по домену — с машины пользователя, а не с сервера (R-20, FR-125).
 # Проверять изнутри сервера бессмысленно: оттуда «работает» и то, что снаружи
@@ -65,10 +80,10 @@ reqwest = { version = "0.12.28", default-features = false, features = ["rustls-t
 # серверов своими силами, как это делает всякий настоящий распознаватель.
 # TLS, QUIC и DNSSEC не берём — здесь их нечем использовать, а собирать приложение
 # будут другие люди.
-hickory-resolver = { version = "0.26.1", default-features = false, features = ["tokio", "recursor"] }
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "recursor"] }
 
 # Локальное состояние: задачи, кеш библиотеки, отпечатки (R-09)
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 
 # Гарантированное завершение дерева процессов (конституция, принцип III; R-06)
 command-group = { version = "5.0.1", features = ["with-tokio"] }
@@ -79,7 +94,7 @@ command-group = { version = "5.0.1", features = ["with-tokio"] }
 # без которого оно не делает своей работы. Формат mmdb читается готовой библиотекой:
 # писать свой разборщик чужого формата значило бы завести своё место для ошибок там,
 # где ошибка тихо превращается в неверный город.
-maxminddb = "0.30.1"
+maxminddb = "0.34.1"
 # Распаковка скачанной таблицы. Отдельной зависимостью, а не через russh: та включает
 # flate2 своей возможностью, и опираться на чужую возможность значит сломаться в день,
 # когда её выключат.
@@ -102,9 +117,9 @@ tauri-plugin-dialog = "2"
 # Окно «приложение не может запуститься» (T655): нативное, без окна Tauri, без интерфейса и без
 # базы — тем же rfd, которым пользуется tauri-plugin-dialog, так что новых крейтов в дереве нет.
 # Версия и возможность — те же, что у плагина: common-controls-v6 даёт кнопки со своими надписями.
-rfd = { version = "0.16", default-features = false, features = ["common-controls-v6"] }
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
 tauri-plugin-notification = "2"
-tauri-plugin-updater = "2.10.1"
+tauri-plugin-updater = "2.14.1"
 
 # Секреты только в хранилище ОС (конституция, принцип IV; R-07).
 # Хранилище своё на каждой платформе, поэтому зависимость объявлена пер-платформенно:
@@ -142,7 +157,7 @@ minisign-verify = "0.2.4"
 # Подпись едет в `latest.json` в base64 — так же, как её читает плагин; проверка
 # повторяет и этот шаг, чтобы путь совпадал с настоящим целиком.
 # Тестам схемы нужен прямой доступ к SQL-слою, чтобы проверять правила самой базы.
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # Тесты заливки считают контрольную сумму сами — независимо от кода приложения:
 # сверять результат тем же средством, которым его получили, значит не проверять ничего.
 sha2 = "0.11.0"

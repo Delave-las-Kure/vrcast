@@ -162,6 +162,7 @@ impl DeployTarget {
     }
 
     fn run_container(&mut self) -> Result<(), String> {
+        let label = super::fixture::resource_label();
         // Everything systemd needs, established by measurement rather than by copying an
         // incantation (T246): PID 1 is /sbin/init, the cgroup namespace is the container's
         // own, and /run is a tmpfs. What this buys and what it does not is written out in
@@ -196,7 +197,7 @@ impl DeployTarget {
                 // so an abandoned one is never met again under its own name and would sit
                 // there for good.
                 super::fixture::sweep_abandoned_networks();
-                let out = docker(&["network", "create", &network])
+                let out = docker(&["network", "create", "--label", &label, &network])
                     .map_err(|e| format!("could not create the network: {e}"))?;
                 if !out.status.success() {
                     return Err(format!(
@@ -219,10 +220,21 @@ impl DeployTarget {
         }
 
         let image = self.flavour.image();
+        let published = self
+            .network
+            .is_none()
+            .then(|| super::fixture::reserve_published_port(22))
+            .transpose()?;
+        let (held, binding) = match published {
+            Some((held, binding)) => (Some(held), Some(binding)),
+            None => (None, None),
+        };
         let mut args: Vec<&str> = vec![
             "run",
             "-d",
             "--rm",
+            "--label",
+            &label,
             "--name",
             &self.name,
             "--privileged",
@@ -236,9 +248,12 @@ impl DeployTarget {
             Some(network) => {
                 args.extend_from_slice(&["--network", network, "--network-alias", &self.name])
             }
-            None => args.extend_from_slice(&["-p", "127.0.0.1::22"]),
+            None => {
+                args.extend_from_slice(&["-p", binding.as_deref().expect("host port reserved")])
+            }
         }
         args.push(image);
+        drop(held);
         let out = docker(&args).map_err(|e| format!("could not start the container: {e}"))?;
         if !out.status.success() {
             return Err(format!(

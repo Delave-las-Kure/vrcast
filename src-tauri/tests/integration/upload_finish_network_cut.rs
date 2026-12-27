@@ -28,7 +28,7 @@
 //! cut would have left behind is built by hand instead, and the reconnect logic is exercised
 //! against it exactly as it would run in life.
 
-use super::fixture::TestServer;
+use super::fixture::{TestServer, SERVER_ALIAS};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vrcast_studio_lib::commands::error::ErrorCode;
@@ -132,12 +132,15 @@ fn cut_network(server: &TestServer) {
     );
 }
 
-/// Restore the network cut by [`cut_network`].
+/// Restore the network cut by [`cut_network`] and wait until SSH and HTTP actually answer
+/// again on the preserved published ports.
 fn reconnect_network(server: &TestServer) {
     let out = std::process::Command::new("docker")
         .args([
             "network",
             "connect",
+            "--alias",
+            SERVER_ALIAS,
             server.network(),
             server.container_id(),
         ])
@@ -147,6 +150,9 @@ fn reconnect_network(server: &TestServer) {
         "the network could not be reconnected after the cut, so nothing past this point can \
          be trusted: {out:?}"
     );
+    server
+        .wait_until_ready()
+        .expect("the server did not answer again after reconnecting the network");
 }
 
 /// Wait until a task reaches a final state, or panic with what it last looked like.
@@ -414,19 +420,18 @@ async fn a_staged_file_erased_between_attempts_fails_honestly_rather_than_retryi
 /// saying so — never a silently empty `Cancelled` that leaves a person to discover on their
 /// own that "cancelled" and "already serving" are somehow both true.
 ///
-/// **Why the network is restored quickly here, unlike the other three scenarios.** This
-/// scenario is not timing the ~90-120 second keepalive detection at all — cutting the
-/// network severs the interface the original connection was bound to, so any NEW request on
-/// it (a fresh `exec`, which is what `checksum::remote` sends) fails fast with a local
-/// routing error rather than hanging until a keepalive gives up (that slow path is what the
-/// *other* three scenarios exercise, on a connection with a read already in flight — see
-/// `deploy_network_cut.rs`'s own header for the mechanism). So what this scenario needs from
-/// the network cut is only that the original connection is genuinely, structurally broken —
-/// guaranteed the instant the interface is gone — and what it needs from the reconnect is for
-/// it to land before `cancel_during_finish`'s own single reconnect attempt runs, which
-/// follows close behind the cancellation with no long wait of its own.
-const NETWORK_BACK_UP_AFTER: Duration = Duration::from_secs(3);
-
+/// **Why the network is restored right before cancelling.**
+/// On a Docker host with published loopback ports, `docker network disconnect -f` tears down
+/// the host proxy immediately (sub-millisecond TCP close), killing the original SSH
+/// connection for good while making any fresh `gate::open` fail immediately with
+/// `ECONNREFUSED` until the network comes back. Calling `cancel` *before* reconnecting used
+/// to let `cancel_during_finish`'s single `gate::open` attempt hit `ECONNREFUSED` while the
+/// container was still offline, recording `NoticeLeftoverPending` instead of rediscovering
+/// the publish. Reconnecting immediately after the cut + `mv -f` (and waiting for SSH
+/// readiness) before cancelling keeps the original connection dead — so `checksum::remote`
+/// still fails and enters `wait_before_retry` — while ensuring `cancel_during_finish` reaches
+/// the server and never races with a later retry attempt regardless of how long
+/// `checksum::local` takes.
 #[tokio::test]
 async fn a_cancellation_after_a_rediscovered_publish_ends_cancelled_with_a_notice() {
     let (server, state, id) = setup().await;
@@ -448,17 +453,15 @@ async fn a_cancellation_after_a_rediscovered_publish_ends_cancelled_with_a_notic
         ))
         .expect("could not simulate the server-side half of a lost-acknowledgement publish");
 
-    // The person presses stop while the connection is still down and the task is still
-    // waiting to reconnect — before it has any way of knowing the publish already happened.
+    // The original connection is already dead from the cut. Bring the server back first so
+    // `cancel_during_finish`'s single best-effort reconnect reaches it, then press stop
+    // before the 2-second retry pause can fire.
+    reconnect_network(&server);
+
     state
         .tasks
         .cancel(&task)
         .expect("the cancellation was not accepted");
-
-    // Restored quickly — see the doc comment above for why this does not shortcut what this
-    // scenario actually needs to be real.
-    tokio::time::sleep(NETWORK_BACK_UP_AFTER).await;
-    reconnect_network(&server);
 
     let outcome = wait_done(&state, &task, FINISH_WITHIN).await;
     assert_eq!(

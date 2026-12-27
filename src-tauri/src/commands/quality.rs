@@ -665,6 +665,10 @@ pub async fn held(
     .await
     .map_err(vmaf_error)?;
 
+    if let Some(name) = &measured.fallback_from {
+        ctx.add_notice(encoders::fallback_notice(name));
+    }
+
     match check_point::judge(
         donor_vmaf,
         measured.point.vmaf,
@@ -800,6 +804,11 @@ async fn read_the_film(
         .unwrap_or(crate::domain::ladder::FALLBACK_MBPS);
 
     let mut notices = notices;
+    if probed.encoder != encoder {
+        if let encoders::Encoder::Hardware { name } = &encoder {
+            notices.push(encoders::fallback_notice(name));
+        }
+    }
     notices.extend(probed.notice.clone());
 
     Ok((

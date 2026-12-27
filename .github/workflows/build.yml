@@ -3,13 +3,10 @@
 # macOS remains out of scope. No job needs the owner's server or credential store.
 name: build
 
-# **Until the hosted run is green, main does not trigger it** (2026-11-01). The first hosted runs
-# found real failures (see tasks.md T721); a red run on every push to main would only mail the
-# owner what is already being fixed on `ci/hosted`. Put `push: branches: [main]` and
-# `pull_request:` back in the commit that makes it green.
 on:
   push:
-    branches: ["ci/**"]
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -162,8 +159,11 @@ jobs:
       - name: Intermediary driver, pinned
         shell: bash
         run: |
-          if ! tauri-driver --version >/dev/null 2>&1; then
-            cargo install tauri-driver --version 2.0.6 --locked
+          # tauri-driver does not accept --version (exits 1); --help checks that the cached
+          # binary is runnable, and --force prevents cargo install from failing when actions/cache
+          # restores the binary without .crates2.json.
+          if ! tauri-driver --help >/dev/null 2>&1; then
+            cargo install tauri-driver --version 2.0.6 --locked --force
           fi
       - name: Build the real application
         shell: bash
@@ -177,6 +177,9 @@ jobs:
       # hosted machines have no Linux Docker daemon. The UI-tour task owns that harness.
       - name: Drive the window (Windows)
         if: runner.os == 'Windows'
+        env:
+          VRCAST_WEBDRIVER_ATTACH: "1"
+          VRCAST_WEBDRIVER_HKLM_POLICY: "1"
         run: npm run test:e2e -- tests/e2e/app.e2e.ts tests/e2e/forget.e2e.ts
       - name: Drive the window (Linux)
         if: runner.os == 'Linux'
