@@ -436,7 +436,7 @@ $Id$
 | `fdeflate` | 0.3.7 | MIT OR Apache-2.0 | [источник](https://github.com/image-rs/fdeflate) |
 | `ff` | 0.14.0 | MIT/Apache-2.0 | [источник](https://github.com/zkcrypto/ff) |
 | `fiat-crypto` | 0.3.0 | MIT OR Apache-2.0 OR BSD-1-Clause | [источник](https://github.com/mit-plv/fiat-crypto) |
-| `field-offset` | 0.3.6 | MIT OR Apache-2.0 | [источник](https://github.com/Diggsey/rust-field-offset) |
+| `field-offset` | 0.3.8 | MIT OR Apache-2.0 | [источник](https://github.com/Diggsey/rust-field-offset) |
 | `filetime` | 0.2.29 | MIT/Apache-2.0 | [источник](https://github.com/alexcrichton/filetime) |
 | `find-msvc-tools` | 0.1.11 | MIT OR Apache-2.0 | [источник](https://github.com/rust-lang/cc-rs) |
 | `flate2` | 1.1.9 | MIT OR Apache-2.0 | [источник](https://github.com/rust-lang/flate2-rs) |
@@ -8614,7 +8614,7 @@ SOFTWARE.
 
 </details>
 
-<details><summary>fdeflate 0.3.7, field-offset 0.3.6, miniz_oxide 0.8.9, num-conv 0.2.2, pin-project-lite 0.2.19, portable-atomic 1.15.0 и ещё 14</summary>
+<details><summary>fdeflate 0.3.7, field-offset 0.3.8, miniz_oxide 0.8.9, num-conv 0.2.2, pin-project-lite 0.2.19, portable-atomic 1.15.0 и ещё 14</summary>
 
 ```
 Apache License
@@ -8937,7 +8937,7 @@ SOFTWARE.
 
 </details>
 
-<details><summary>field-offset 0.3.6</summary>
+<details><summary>field-offset 0.3.8</summary>
 
 ```
 MIT License
