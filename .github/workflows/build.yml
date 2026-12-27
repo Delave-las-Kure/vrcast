@@ -179,6 +179,7 @@ jobs:
         if: runner.os == 'Windows'
         env:
           VRCAST_WEBDRIVER_ATTACH: "1"
+          VRCAST_WEBDRIVER_HKLM_POLICY: "1"
         run: npm run test:e2e -- tests/e2e/app.e2e.ts tests/e2e/forget.e2e.ts
       - name: Drive the window (Linux)
         if: runner.os == 'Linux'

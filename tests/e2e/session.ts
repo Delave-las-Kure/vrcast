@@ -27,6 +27,9 @@ const PORT = 4444;
 /** How long to give the intermediary to start answering. */
 const START_WITHIN_MS = 20_000;
 
+/** Cold WebView2 startup on a clean hosted Windows VM needs more headroom than local runs. */
+const ATTACH_WITHIN_MS = 45_000;
+
 /**
  * The built application — **the release build, and only that one**.
  *
@@ -150,7 +153,7 @@ export class Harness {
     let attached: AttachedApplication | undefined;
     try {
       if (process.platform === "win32" && process.env.VRCAST_WEBDRIVER_ATTACH === "1") {
-        attached = await startAttachedApplication(application, extraEnv, said, START_WITHIN_MS);
+        attached = await startAttachedApplication(application, extraEnv, said, ATTACH_WITHIN_MS);
       }
       const session = await Session.open(PORT, application, attached?.debuggerAddress);
       return new Harness(driver, session, attached);
