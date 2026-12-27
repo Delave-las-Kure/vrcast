@@ -16,8 +16,18 @@
  * is worse than no check: its green is read as a result.
  */
 
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
+import {
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
@@ -79,6 +89,47 @@ export function webviewVersion() {
   return null;
 }
 
+function findNestedExecutable(dir, filename) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isFile() && entry.name.toLowerCase() === filename) return full;
+    if (entry.isDirectory()) {
+      const nested = findNestedExecutable(full, filename);
+      if (nested) return nested;
+    }
+  }
+  return null;
+}
+
+async function downloadZip(url, zip) {
+  for (let attempt = 1; ; attempt++) {
+    const answer = await fetch(url);
+    if (!answer.ok) {
+      throw new Error(
+        `Edge WebDriver is not published (${answer.status} at ${url}). Edge updates ` +
+          "itself and its driver follows a moment later; try again, or install the driver by hand.",
+      );
+    }
+    const expected = Number(answer.headers.get("content-length") ?? "0");
+    await pipeline(Readable.fromWeb(answer.body), createWriteStream(zip));
+    const size = statSync(zip).size;
+    const head = readFileSync(zip).subarray(0, 4);
+    const isZip = head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b;
+    const truncated = expected > 0 && size !== expected;
+    if (isZip && !truncated) return size;
+    if (attempt < 2) {
+      rmSync(zip, { force: true });
+      continue;
+    }
+    const preview = readFileSync(zip, "utf8").slice(0, 200).replace(/\s+/g, " ").trim();
+    rmSync(zip, { force: true });
+    throw new Error(
+      `Edge WebDriver download from ${url} was invalid (bytes=${size}, expected=${expected || "unknown"}, ` +
+        `content-type=${answer.headers.get("content-type") ?? "none"}, head=${JSON.stringify(preview)})`,
+    );
+  }
+}
+
 async function fetchWindowsDriver() {
   const found = webviewVersion();
   if (!found) {
@@ -107,32 +158,40 @@ async function fetchWindowsDriver() {
 
   mkdirSync(DRIVER_DIR, { recursive: true });
   const zip = join(DRIVER_DIR, "edgedriver.zip");
-  const answer = await fetch(url);
-  if (!answer.ok) {
-    throw new Error(
-      `Edge WebDriver ${version} is not published (${answer.status} at ${url}). Edge updates ` +
-        "itself and its driver follows a moment later; try again, or install the driver by hand.",
-    );
-  }
-  await pipeline(Readable.fromWeb(answer.body), createWriteStream(zip));
+  const zipSize = await downloadZip(url, zip);
 
   // Expand-Archive rather than a zip library: unpacking one archive is not worth a
   // dependency, and every dependency here has to pass the licence check and be listed.
-  execFileSync(
+  // ErrorAction Stop is required: PowerShell 5.1 exits 0 on non-terminating cmdlet errors.
+  const unpack = spawnSync(
     "powershell",
     [
       "-NoProfile",
       "-Command",
-      `Expand-Archive -Force -LiteralPath '${zip}' -DestinationPath '${DRIVER_DIR}'`,
+      `$ErrorActionPreference = 'Stop'; Expand-Archive -Force -LiteralPath '${zip}' -DestinationPath '${DRIVER_DIR}' -ErrorAction Stop`,
     ],
-    { stdio: "inherit" },
+    { encoding: "utf8" },
   );
   rmSync(zip, { force: true });
+  if (unpack.status !== 0) {
+    throw new Error(
+      `failed to unpack Edge WebDriver ${version} (${zipSize} bytes from ${url}, code ${unpack.status}): ` +
+        `${(unpack.stderr || unpack.stdout || "").trim()}`,
+    );
+  }
 
   if (!existsSync(exe)) {
-    throw new Error(`the archive unpacked but ${exe} is not there`);
+    const nested = findNestedExecutable(DRIVER_DIR, "msedgedriver.exe");
+    if (nested) renameSync(nested, exe);
   }
-  const { writeFileSync } = await import("node:fs");
+
+  if (!existsSync(exe)) {
+    const entries = readdirSync(DRIVER_DIR);
+    throw new Error(
+      `the archive unpacked (${zipSize} bytes from ${url}, ${what} ${version}) but ${exe} is not there; ` +
+        `entries=${JSON.stringify(entries)} stderr=${JSON.stringify((unpack.stderr ?? "").trim())}`,
+    );
+  }
   writeFileSync(stamp, version, "utf8");
   console.log(`Edge WebDriver ${version} is ready: ${exe}`);
   return exe;
