@@ -844,10 +844,12 @@ pub fn buildable(rungs: &[Rung]) -> Result<(), NotBuildable> {
 /// is, and measuring the nearest one would pass off one rung's score as another's. Every rung
 /// this application makes, the editor's included, is whole megabits.
 pub fn cell_of(rung: &Rung) -> Option<super::measure_grid::Cell> {
-    (rung.bitrate_bps > 0 && rung.bitrate_bps % MBIT == 0).then_some(super::measure_grid::Cell {
-        bitrate_mbps: rung.bitrate_bps / MBIT,
-        height: rung.height,
-    })
+    (rung.bitrate_bps > 0 && rung.bitrate_bps.is_multiple_of(MBIT)).then_some(
+        super::measure_grid::Cell {
+            bitrate_mbps: rung.bitrate_bps / MBIT,
+            height: rung.height,
+        },
+    )
 }
 
 /// The points that still have to be measured before these rungs can be built (T680): one per
@@ -1026,7 +1028,7 @@ pub(crate) fn step_is_allowable(above_bps: u64, below_bps: u64) -> bool {
     let above = above_bps as f64;
     let below = below_bps as f64;
 
-    if above_bps % MBIT != 0 || below_bps % MBIT != 0 {
+    if !above_bps.is_multiple_of(MBIT) || !below_bps.is_multiple_of(MBIT) {
         let times = above / below;
         return (MIN_STEP..=MAX_STEP).contains(&times);
     }

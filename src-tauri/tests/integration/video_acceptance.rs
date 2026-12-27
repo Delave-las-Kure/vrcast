@@ -417,8 +417,11 @@ fn audio_of(url: &str) -> (f64, String) {
     );
     let samples: Vec<i16> = out
         .stdout
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(i16::from_le_bytes)
         .collect();
     let crossings = samples
         .windows(2)

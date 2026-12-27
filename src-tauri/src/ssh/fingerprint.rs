@@ -100,14 +100,13 @@ impl client::Handler for ClientHandler {
 }
 
 pub(crate) fn client_config() -> Arc<client::Config> {
-    Arc::new(client::Config {
-        // A connection lives a long time (watching a log, a transfer running for
-        // hours), so inactivity must not break it — keepalives below watch for life.
-        inactivity_timeout: None,
-        keepalive_interval: Some(Duration::from_secs(30)),
-        keepalive_max: 3,
-        ..Default::default()
-    })
+    let mut cfg = client::Config::default();
+    // A connection lives a long time (watching a log, a transfer running for
+    // hours), so inactivity must not break it — keepalives below watch for life.
+    cfg.inactivity_timeout = None;
+    cfg.keepalive_interval = Some(Duration::from_secs(30));
+    cfg.keepalive_max = 3;
+    Arc::new(cfg)
 }
 
 /// Learn a server's fingerprint while presenting it nothing.
