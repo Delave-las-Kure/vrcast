@@ -18,7 +18,7 @@
 //! columns out otherwise, `systemd-detect-virt` absent. A mocked answer checks the parser
 //! against itself.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::future::BoxFuture;
 
@@ -190,6 +190,37 @@ async fn what_a_container_cannot_answer_comes_back_as_not_established() {
     conn.close().await;
 }
 
+/// Wait until Caddy's access log records enough completed segments from `ip` for
+/// `stalls::sift` to treat them as a viewer (not set aside as `TooLittle`) over a span at
+/// least `SHORTEST_SPAN_S` long.
+///
+/// Four `v3` segments at 50 kB/s take ~62.5 s of raw transfer; a fixed 50 s sleep only passed
+/// when kernel socket buffering let Caddy finish logging segment 4 early, and flaked whenever
+/// buffering held less than one segment.
+fn wait_for_viewer_segments(server: &TestServer, ip: &str, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    loop {
+        let log = server.access_log().expect("the access log would not read");
+        let requests: Vec<_> = log.lines().filter_map(|l| parse_line(l).ok()).collect();
+        let sifted = stalls::sift(&requests, &[]);
+        if sifted
+            .watchers
+            .iter()
+            .any(|w| w.client_ip == ip && w.content_ratio.is_some())
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "viewer {ip} did not accumulate {} logged segments within {:?}; set_aside={:?}",
+            stalls::SEGMENTS_TO_BE_A_VIEWER,
+            limit,
+            sifted.set_aside
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_slow_viewer_is_a_short_link_and_not_a_server_in_trouble() {
     let server = TestServer::start().expect("the container would not come up");
@@ -206,10 +237,11 @@ async fn the_slow_viewer_is_a_short_link_and_not_a_server_in_trouble() {
     // 0.25×, which is worse than the recorded case and comfortably the wrong side of 1.0.
     slow.start_watching_a_set("demo", "v3", 3, Some("50k"))
         .expect("the watching would not start");
-    // Long enough for several segments to have **finished**: the serving writes its line when
-    // a request ends, and at sixteen seconds a segment a shorter wait would leave one line,
-    // from which no stretch and no speed can be worked out at all.
-    std::thread::sleep(Duration::from_secs(50));
+    // Wait until at least SEGMENTS_TO_BE_A_VIEWER segments have actually been logged (not a
+    // fixed sleep that races kernel socket buffering), then give curl a moment to open the
+    // next segment so `watching_now` sees an active connection.
+    wait_for_viewer_segments(&server, slow.ip(), Duration::from_secs(120));
+    std::thread::sleep(Duration::from_secs(1));
 
     // T706: the viewer is counted as connected while they pull. The count used to match the
     // peer's port rather than this machine's, saw nobody, and the cache reading said "nobody
@@ -400,6 +432,8 @@ async fn the_live_connection_tells_a_short_link_from_a_player_not_taking() {
         .start_watching_a_set_on_one_connection("demo", "v3", 3, Some("100k"))
         .expect("the second watching would not start");
     std::thread::sleep(Duration::from_secs(50));
+    wait_for_viewer_segments(&server, short_link.ip(), Duration::from_secs(60));
+    wait_for_viewer_segments(&server, slow_player.ip(), Duration::from_secs(60));
 
     let (live, polls) = server_health::load_with_connections(&conn)
         .await

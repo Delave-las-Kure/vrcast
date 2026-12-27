@@ -162,8 +162,11 @@ jobs:
       - name: Intermediary driver, pinned
         shell: bash
         run: |
-          if ! tauri-driver --version >/dev/null 2>&1; then
-            cargo install tauri-driver --version 2.0.6 --locked
+          # tauri-driver does not accept --version (exits 1); --help checks that the cached
+          # binary is runnable, and --force prevents cargo install from failing when actions/cache
+          # restores the binary without .crates2.json.
+          if ! tauri-driver --help >/dev/null 2>&1; then
+            cargo install tauri-driver --version 2.0.6 --locked --force
           fi
       - name: Build the real application
         shell: bash

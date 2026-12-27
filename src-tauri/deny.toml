@@ -49,4 +49,12 @@ ignore = [
     "RUSTSEC-2026-0371", # zbus_names
     # https://rustsec.org/advisories/RUSTSEC-2026-0372
     "RUSTSEC-2026-0372", # zvariant_derive
+    # zbus < 6.9.0 drops its D-Bus connection when a peer sends an unknown header field or flag
+    # (DoS only). All four Linux upstream crates (tauri-plugin-notification, tauri-plugin-opener,
+    # tauri-plugin-single-instance, and keyring via zbus-secret-service-keyring-store 1.x) still
+    # require zbus ^5, and no 5.x patch exists. VRCast Studio is a desktop GUI running on the
+    # user's own session D-Bus (not a system-bus service), so any peer on that bus already runs
+    # as the same user UID. Remove together with RUSTSEC-2026-0370..0372 once upstream moves to zbus 6.
+    # https://rustsec.org/advisories/RUSTSEC-2026-0724
+    "RUSTSEC-2026-0724", # zbus
 ]
